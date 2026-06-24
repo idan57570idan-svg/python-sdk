@@ -253,8 +253,12 @@ class StreamableHTTPTransport:
 
                         await self._handle_sse_event(sse, read_stream_writer)
 
-                    # Stream ended normally (server closed) - reset attempt counter
-                    attempt = 0
+                    # Stream ended normally (server closed).
+                    # Do NOT reset attempt to 0 here — a server that repeatedly
+                    # opens and immediately closes the stream would create an
+                    # infinite loop.  The attempt counter must keep incrementing
+                    # so MAX_RECONNECTION_ATTEMPTS is respected.
+                    attempt += 1
 
             except Exception:
                 logger.debug("GET stream error", exc_info=True)
@@ -481,9 +485,11 @@ class StreamableHTTPTransport:
                         await event_source.response.aclose()
                         return
 
-                # Stream ended again without response - reconnect again (reset attempt counter)
+                # Stream ended again without response - reconnect again.
+                # Pass attempt + 1 (not 0) so MAX_RECONNECTION_ATTEMPTS is
+                # actually honoured and infinite recursion is impossible.
                 logger.info("SSE stream disconnected, reconnecting...")
-                await self._handle_reconnection(ctx, reconnect_last_event_id, reconnect_retry_ms, 0)
+                await self._handle_reconnection(ctx, reconnect_last_event_id, reconnect_retry_ms, attempt + 1)
         except Exception as e:  # pragma: no cover
             logger.debug(f"Reconnection failed: {e}")
             # Try to reconnect again if we still have an event ID
